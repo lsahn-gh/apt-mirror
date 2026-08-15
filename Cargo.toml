@@ -1,5 +1,5 @@
 [package]
-name = "ferris_apt_mirror"
+name = "apt-mirror"
 version = "0.1.0"
 edition = "2024"
 
@@ -8,13 +8,11 @@ edition = "2024"
 tokio = { version = "1.0", features = ["full"] }
 # async http client (request HEAD)
 reqwest = { version = "0.12", features = ["json"] }
+regex = "1.10"
+scraper = "0.22"
 # cli args parsing
 clap = { version = "4.5", features = ["derive"] }
-# table in terminal
-comfy-table = "7.1"
 # progress bar/spinners
 indicatif = "0.17"
-# terminal text colors
-colored = "2.1"
 # error
 anyhow = "1.0"

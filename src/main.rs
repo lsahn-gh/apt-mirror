@@ -2,48 +2,52 @@ mod mirror;
 
 use anyhow::Result;
 use clap::Parser;
-use comfy_table::{Cell, Color, Table};
-use colored::*;
 use indicatif::{ProgressBar, ProgressStyle};
 use reqwest::Client;
 use std::time::Duration;
+use std::fmt::Write;
 use tokio::task::JoinSet;
 
-use mirror::{get_default_mirrors, test_mirror_latency, MirrorResult};
+use mirror:: {
+    fetch_launchpad_mirrors,
+    test_mirror_latency,
+    MirrorResult
+};
 
 #[derive(Parser, Debug)]
-#[command(author, version, about, long_about = None)]
+#[command(about, author, version, long_about = None)]
 struct Args {
-    /// test1
+    /// Architecture
+    #[arg(short, long, default_value_t = "arm64".to_string())]
+    arch: String,
 
-    #[arg(long, default_value_t = 5)]
-    top: usize,
+    /// Compact print out
+    #[arg(short, long, default_value_t = false)]
+    compact: bool,
 
-    /// test2
-
+    /// Time to wait
     #[arg(long, default_value_t = 2)]
     timeout: u64,
+
+    /// The best top NR entries
+    #[arg(long, default_value_t = 5)]
+    top: usize,
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = Args::parse();
-    let mirrors = get_default_mirrors();
 
     // set timeout on http client.
     let client = Client::builder()
                  .timeout(Duration::from_secs(args.timeout))
                  .build()?;
 
-    let bar = ProgressBar::new(mirrors.len() as u64);
-    bar.set_style(
-        ProgressStyle::default_spinner()
-        .template("{spinner:.green} [{elapsed_precise}] [{bar:40.cyan/blue}] {pos}/{len}")
-        .unwrap(),
-    );
-
     // create async tasks
     let mut set = JoinSet::new();
+
+    let mirrors = fetch_launchpad_mirrors().await?;
+    let len = mirrors.len();
 
     for m in mirrors {
         let client_clone = client.clone();
@@ -52,17 +56,37 @@ async fn main() -> Result<()> {
         });
     }
 
+    // create progress bar
+    let bar = if !args.compact {
+        Some(ProgressBar::new(len as u64))
+    } else {
+        None
+    };
+
+    if let Some(progress_bar) = bar.as_ref() {
+        progress_bar.set_style(
+            ProgressStyle::default_spinner()
+            .template("[{elapsed_precise}] [{bar:40}] {pos}/{len}")
+            .unwrap()
+            .progress_chars("=>-"),
+        );
+    };
+
     let mut results: Vec<MirrorResult> = Vec::new();
 
     // collect results of async tasks.
     while let Some(res) = set.join_next().await {
         if let Ok(mirror_res) = res {
             results.push(mirror_res);
-            bar.inc(1);
+            if let Some(progress_bar) = bar.as_ref() {
+                progress_bar.inc(1);
+            };
         }
     }
 
-    bar.finish_with_message("Measurement Done!");
+    if let Some(progress_bar) = bar {
+        progress_bar.finish_with_message("Measurement Done!");
+    };
 
     // sort by success and faster.
     results.sort_by(|a, b| match (&a.latency, &b.latency) {
@@ -72,18 +96,25 @@ async fn main() -> Result<()> {
         (None, None) => std::cmp::Ordering::Equal,
     });
 
-    for (idx, res) in results.iter().take(args.top).enumerate() {
-        let rank = (idx + 1).to_string();
-        let url = res.mirror.url;
-        let country = res.mirror.country;
-        let name = res.mirror.name;
+    for res in results.iter().take(args.top) {
+        let url = &res.mirror.url;
 
-        let latency = match &res.latency {
-            Some(lat) => { lat.as_millis() }
-            None => { u32::MAX.into() }
-        };
+        if res.status.is_err() {
+            continue;
+        }
 
-        println!("{} - ({} ms, {}, {})", url, latency, country, name);
+        let mut s = String::new();
+        write!(s, "{}", url)?;
+
+        if !args.compact {
+            let latency = match &res.latency {
+                Some(lat) => { lat.as_millis() }
+                None => { u32::MAX.into() }
+            };
+            write!(s, " - ({} ms)", latency)?;
+        }
+
+        println!("{}", s);
     }
 
     Ok(())
